@@ -159,7 +159,7 @@
     <input type="text" id="apiKey" placeholder="APIキーを貼り付け" autocomplete="off" autocapitalize="off" spellcheck="false">
   </label>
   <p class="help">
-    <a href="https://webservice.recruit.co.jp/register" target="_blank" rel="noopener">リクルートWEBサービス</a>にメールアドレスを登録すると、無料でキーが届きます。キーはこの端末の中だけに保存されます。
+    <a href="https://webservice.recruit.co.jp/register" target="_blank" rel="noopener">リクルートWEBサービス</a>にメールアドレスを登録すると、無料でキーが届きます。キーはこの端末の中だけに保存されます。キーがなくても、OpenStreetMapに載っている店（大手チェーンなど）は表示されます。
   </p>
   <label class="field">検索範囲（現在地から）
     <select id="range">
@@ -178,6 +178,7 @@
   <p class="help"><b>iPhoneのホーム画面に置くには</b>：Safariの共有ボタン →「ホーム画面に追加」。</p>
 </div>
 
+<script src="osm.js"></script>
 <script>
 "use strict";
 
@@ -603,6 +604,7 @@ function showDetail(id) {
     </div>
     ${tags ? `<div class="tags">${tags}</div>` : ""}
     ${r.catchCopy ? `<div class="catch">${esc(r.catchCopy)}</div>` : ""}
+    ${row("情報元", r.source)}
     ${row("営業時間", r.openText || "情報なし")}
     ${row("定休日", r.closeText)}
     ${row("予算", r.budget)}
@@ -619,7 +621,7 @@ function showDetail(id) {
       <a class="main" href="https://maps.apple.com/?daddr=${r.lat},${r.lng}&dirflg=w" target="_blank" rel="noopener">🚶 経路</a>
       ${r.url ? `<a class="sub" href="${esc(r.url)}" target="_blank" rel="noopener">お店のページ</a>` : ""}
     </div>
-    <div class="note">Powered by ホットペッパーグルメ Webサービス</div>`;
+    <div class="note">${r.source === "OpenStreetMap" ? "© OpenStreetMap contributors" : "Powered by ホットペッパーグルメ Webサービス"}</div>`;
   $("typeSeg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setStoreType(r.id, b.dataset.type)));
   openSheet("detailSheet");
 }
@@ -697,18 +699,18 @@ function locate(thenLoad) {
 }
 
 async function reload(center) {
-  if (!store.key) { openSettings(); return; }
   if (!center) { locate(true); return; }
   state.loading = true;
   showMessage("");
   render();
   try {
-    const shops = await searchShops(center.lat, center.lng, store.range);
-    state.restaurants = buildRestaurants(shops);
+    const { list, notes } = await searchAll(center);
+    state.restaurants = list;
     state.evaluatedAt = new Date();
     state.fetchedAt = new Date();
     state.fetchedCenter = { lat: center.lat, lng: center.lng };
-    if (!shops.length) showMessage("この範囲にはホットペッパー掲載店が見つかりませんでした。設定で検索範囲を広げてみてください。");
+    if (notes.length) showMessage(notes.join(" "));
+    else if (!list.length) showMessage("この範囲に飲食店が見つかりませんでした。設定で検索範囲を広げてみてください。");
   } catch (e) {
     showMessage(e.message);
   } finally {
@@ -779,7 +781,7 @@ document.addEventListener("visibilitychange", () => {
 /* ========== 起動 ========== */
 render();
 if (!store.key) openSettings();
-else locate(true);
+locate(true);
 </script>
 </body>
 </html>
