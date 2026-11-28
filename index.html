@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="いまメシ">
+<meta name="theme-color" content="#f26b33">
+<title>いまメシ</title>
+<link rel="apple-touch-icon" id="touchIcon" href="">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --accent: #f26b33;
+    --bg: rgba(255,255,255,0.88);
+    --text: #1c1c1e;
+    --sub: #6e6e73;
+    --line: rgba(0,0,0,0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: rgba(28,28,30,0.88); --text: #f2f2f7; --sub: #a1a1a6; --line: rgba(255,255,255,0.12); }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; color: var(--text); }
+  #map { position: fixed; inset: 0; z-index: 0; }
+  button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; }
+
+  .glass { background: var(--bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+
+  /* 上部パネル */
+  #top { position: fixed; z-index: 500; left: 8px; right: 8px; top: calc(env(safe-area-inset-top) + 8px);
+         border-radius: 18px; padding: 10px 12px; box-shadow: 0 2px 14px rgba(0,0,0,0.15); }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .head .title { flex: 1; min-width: 0; }
+  .head .title b { display: block; font-size: 16px; }
+  .head .title small { color: var(--sub); font-size: 11.5px; }
+  .iconbtn { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; background: var(--line); }
+  .toggle { padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--line); white-space: nowrap; }
+  .toggle.on { background: var(--accent); color: #fff; }
+
+  .seg { display: flex; margin-top: 8px; background: var(--line); border-radius: 9px; padding: 2px; }
+  .seg button { flex: 1; padding: 6px 0; border-radius: 7px; font-size: 13px; font-weight: 600; }
+  .seg button.on { background: #fff; color: #000; box-shadow: 0 1px 3px rgba(0,0,0,0.15); }
+
+  .chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; padding-bottom: 2px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+          border: 1px solid var(--c, var(--accent)); background: transparent; }
+  .chip.on { background: var(--c, var(--accent)); color: #fff; }
+
+  #searchHere { position: fixed; z-index: 499; left: 50%; transform: translateX(-50%); display: none;
+                padding: 9px 16px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 700; font-size: 14px;
+                box-shadow: 0 2px 10px rgba(0,0,0,0.25); }
+  #message { position: fixed; z-index: 499; left: 12px; right: 12px; display: none; padding: 10px 12px; border-radius: 12px;
+             background: #ffe5e0; color: #8a1c0b; font-size: 13px; }
+
+  /* 下部バー */
+  #bottom { position: fixed; z-index: 500; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px;
+            padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); border-top: 1px solid var(--line); }
+  #bottom .legend { flex: 1; font-size: 11px; line-height: 1.5; }
+  #bottom .legend a { color: var(--sub); font-size: 9.5px; text-decoration: none; }
+  .primary { padding: 9px 14px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 14px; }
+
+  /* ピン */
+  .pin-wrap { background: none; border: none; }
+  .pin { position: relative; width: 34px; height: 34px; border-radius: 50%; background: #fff; border: 3px solid var(--c);
+         display: grid; place-items: center; font-size: 17px; line-height: 1; box-shadow: 0 1px 4px rgba(0,0,0,0.35); }
+  .pin.chain { border-radius: 8px; }
+  .pin.off { border-color: #9a9a9f; opacity: 0.65; }
+  .pin::after { content: ""; position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%);
+                border: 5px solid transparent; border-top: 6px solid var(--c); }
+  .pin.off::after { border-top-color: #9a9a9f; }
+  .pin.sel { transform: scale(1.3); z-index: 1000; }
+  .me { width: 18px; height: 18px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(10,132,255,0.25); }
+
+  /* シート（詳細・リスト・設定） */
+  .sheet { position: fixed; z-index: 1000; left: 0; right: 0; bottom: 0; max-height: 78%; overflow-y: auto;
+           border-radius: 20px 20px 0 0; padding: 8px 16px calc(env(safe-area-inset-bottom) + 16px);
+           box-shadow: 0 -4px 20px rgba(0,0,0,0.2); transform: translateY(105%); transition: transform 0.25s ease; }
+  .sheet.open { transform: translateY(0); }
+  .sheet.full { top: calc(env(safe-area-inset-top) + 40px); max-height: none; }
+  .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 4px auto 10px; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .sheet-head h2 { margin: 0; font-size: 18px; }
+  .close { font-size: 15px; font-weight: 600; color: var(--accent); padding: 6px; }
+
+  .photo { width: 100%; height: 160px; object-fit: cover; border-radius: 14px; background: var(--line); margin-bottom: 10px; }
+  .name { font-size: 20px; font-weight: 800; margin: 2px 0 8px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .badge { padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); }
+  .tags { font-size: 14px; margin-bottom: 6px; }
+  .catch { color: var(--sub); font-size: 13.5px; margin-bottom: 10px; }
+  .row { margin: 10px 0; }
+  .row .k { font-size: 11.5px; font-weight: 700; color: var(--sub); }
+  .row .v { font-size: 14px; white-space: pre-wrap; }
+  .actions { display: flex; gap: 8px; margin: 14px 0 6px; }
+  .actions a { flex: 1; text-align: center; padding: 11px; border-radius: 12px; font-weight: 700; text-decoration: none; font-size: 14px; }
+  .actions a.main { background: var(--accent); color: #fff; }
+  .actions a.sub { background: var(--line); color: var(--text); }
+  .note { font-size: 11px; color: var(--sub); }
+
+  .item { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); width: 100%; text-align: left; }
+  .item .pin { flex: none; transform: scale(0.85); }
+  .item b { display: block; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item small { display: block; font-size: 12px; color: var(--sub); }
+  .item .st { font-size: 12px; font-weight: 700; }
+  .empty { text-align: center; color: var(--sub); padding: 40px 0; }
+
+  label.field { display: block; margin: 14px 0; font-size: 13px; font-weight: 700; color: var(--sub); }
+  label.field input[type=text], label.field select { display: block; width: 100%; margin-top: 6px; padding: 11px; font-size: 16px;
+          border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--text); font-family: ui-monospace, monospace; }
+  .check { display: flex; align-items: center; gap: 10px; margin: 14px 0; font-size: 14px; }
+  .check input { width: 20px; height: 20px; }
+  .help { font-size: 12px; color: var(--sub); line-height: 1.6; }
+  .help a { color: var(--accent); }
+
+  .leaflet-control-attribution { font-size: 9px; }
+  .leaflet-bottom { bottom: calc(env(safe-area-inset-bottom) + 58px); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top" class="glass">
+  <div class="head">
+    <div class="title"><b id="titleTime">いまメシ</b><small id="titleCount">現在地を取得しています…</small></div>
+    <button class="toggle on" id="openOnly">営業中のみ</button>
+    <button class="iconbtn" id="refresh" aria-label="更新">↻</button>
+    <button class="iconbtn" id="openSettings" aria-label="設定">⚙︎</button>
+  </div>
+  <div class="seg" id="storeSeg">
+    <button data-v="all" class="on">すべて</button>
+    <button data-v="independent">個人店</button>
+    <button data-v="chain">チェーン店</button>
+  </div>
+  <div class="chips" id="genreChips"></div>
+  <div class="chips" id="tagChips"></div>
+</div>
+
+<button id="searchHere">🔍 このエリアで探す</button>
+<div id="message"></div>
+
+<div id="bottom" class="glass">
+  <div class="legend">● 個人店　■ チェーン店　灰色＝時間外<br>
+    <a href="http://webservice.recruit.co.jp/" target="_blank" rel="noopener">Powered by ホットペッパーグルメ Webサービス</a></div>
+  <button class="iconbtn" id="locate" aria-label="現在地">➤</button>
+  <button class="primary" id="openList">リスト</button>
+</div>
+
+<div class="sheet glass" id="detailSheet"></div>
+<div class="sheet glass full" id="listSheet"></div>
+<div class="sheet glass full" id="settingsSheet">
+  <div class="grab"></div>
+  <div class="sheet-head"><h2>設定</h2><button class="close" id="closeSettings">完了</button></div>
+  <label class="field">ホットペッパー APIキー
+    <input type="text" id="apiKey" placeholder="APIキーを貼り付け" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </label>
+  <p class="help">
+    <a href="https://webservice.recruit.co.jp/register" target="_blank" rel="noopener">リクルートWEBサービス</a>にメールアドレスを登録すると、無料でキーが届きます。キーはこの端末の中だけに保存されます。
+  </p>
+  <label class="field">検索範囲（現在地から）
+    <select id="range">
+      <option value="1">300m</option>
+      <option value="2">500m</option>
+      <option value="3">1km</option>
+      <option value="4">2km</option>
+      <option value="5">3km</option>
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" id="includeUnknown"> 営業時間が読み取れない店も出す</label>
+  <p class="help">
+    営業中かどうかは、ホットペッパーに載っている営業時間の文章から判定しています。祝日・臨時休業・「第2火曜休み」のような不定期の休みは反映されません。<br>
+    個人店／チェーン店は店名などからの推定です。間違っていたら、お店の詳細画面で切り替えると次から反映されます。
+  </p>
+  <p class="help"><b>iPhoneのホーム画面に置くには</b>：Safariの共有ボタン →「ホーム画面に追加」。</p>
+</div>
+
+<script>
+"use strict";
+
+/* ========== マスタデータ ========== */
+
+const GENRES = {
+  G001: { label: "居酒屋", emoji: "🏮", color: "#d94033" },
+  G002: { label: "バル", emoji: "🍷", color: "#8c338c" },
+  G003: { label: "創作料理", emoji: "✨", color: "#f28c1a" },
+  G004: { label: "和食", emoji: "🍱", color: "#338c4d" },
+  G005: { label: "洋食", emoji: "🍽️", color: "#4073cc" },
+  G006: { label: "イタリアン・フレンチ", emoji: "🍕", color: "#26998c" },
+  G007: { label: "中華", emoji: "🥟", color: "#e6591a" },
+  G008: { label: "焼肉", emoji: "🥩", color: "#993326" },
+  G009: { label: "アジア・エスニック", emoji: "🌶️", color: "#cc991a" },
+  G010: { label: "各国料理", emoji: "🌍", color: "#b38c1a" },
+  G011: { label: "カラオケ・パーティ", emoji: "🎤", color: "#7373d9" },
+  G012: { label: "バー", emoji: "🍸", color: "#73338c" },
+  G013: { label: "ラーメン", emoji: "🍜", color: "#f2664d" },
+  G014: { label: "カフェ・スイーツ", emoji: "☕️", color: "#8c6140" },
+  G015: { label: "その他", emoji: "🍴", color: "#737380" },
+  G016: { label: "お好み焼き", emoji: "🥞", color: "#bf7333" },
+  G017: { label: "韓国料理", emoji: "🍲", color: "#cc8033" },
+};
+const genreOf = (code) => GENRES[code] ? code : "G015";
+
+const TAGS = [
+  { id: "ramen", label: "ラーメン", emoji: "🍜", kw: ["ラーメン", "らーめん", "拉麺", "中華そば", "つけ麺", "担々麺", "担担麺", "まぜそば"] },
+  { id: "sushi", label: "寿司", emoji: "🍣", kw: ["寿司", "鮨", "すし", "スシ"] },
+  { id: "yakiniku", label: "焼肉・ステーキ", emoji: "🥩", kw: ["焼肉", "焼き肉", "ホルモン", "ステーキ", "ジンギスカン"] },
+  { id: "yakitori", label: "焼き鳥・串", emoji: "🍢", kw: ["焼鳥", "焼き鳥", "やきとり", "串焼", "串カツ", "串かつ", "串揚"] },
+  { id: "curry", label: "カレー", emoji: "🍛", kw: ["カレー"] },
+  { id: "udon", label: "うどん・そば", emoji: "🥢", kw: ["うどん", "そば", "蕎麦"] },
+  { id: "don", label: "丼・定食", emoji: "🍚", kw: ["丼", "定食"] },
+  { id: "burger", label: "ハンバーガー", emoji: "🍔", kw: ["バーガー"] },
+  { id: "pizza", label: "ピザ", emoji: "🍕", kw: ["ピザ", "ピッツァ", "PIZZA", "Pizza"] },
+  { id: "pasta", label: "パスタ", emoji: "🍝", kw: ["パスタ"] },
+  { id: "seafood", label: "海鮮", emoji: "🦀", kw: ["海鮮", "魚", "刺身", "牡蠣", "蟹", "かに", "カニ", "浜焼"] },
+  { id: "gyoza", label: "餃子", emoji: "🥟", kw: ["餃子", "ぎょうざ", "ギョーザ"] },
+  { id: "nabe", label: "鍋", emoji: "🍲", kw: ["鍋", "しゃぶしゃぶ", "すき焼"] },
+  { id: "konamon", label: "粉もん", emoji: "🥞", kw: ["お好み焼", "もんじゃ", "たこ焼", "鉄板焼"] },
+  { id: "sweets", label: "スイーツ", emoji: "🍰", kw: ["スイーツ", "ケーキ", "パフェ", "クレープ", "パンケーキ", "甘味", "和菓子"] },
+  { id: "coffee", label: "コーヒー", emoji: "☕️", kw: ["コーヒー", "珈琲", "COFFEE", "Coffee", "喫茶"] },
+  { id: "alcohol", label: "お酒", emoji: "🍺", kw: ["飲み放題", "日本酒", "地酒", "ワイン", "ビール", "焼酎", "ハイボール", "クラフト"] },
+];
+const TAG_BY_ID = Object.fromEntries(TAGS.map((t) => [t.id, t]));
+
+const CHAINS = [
+  "鳥貴族", "和民", "ワタミ", "白木屋", "魚民", "笑笑", "山内農場", "甘太郎", "はなの舞", "さかなや道場", "庄や", "磯丸水産",
+  "塚田農場", "串カツ田中", "八剣伝", "千年の宴", "目利きの銀次", "土間土間", "東方見聞録", "九州熱中屋", "かまどか", "金の蔵",
+  "やるき茶屋", "鳥メロ", "ミライザカ", "とりいちず", "世界の山ちゃん", "てけてけ", "一軒め酒場",
+  "牛角", "温野菜", "安楽亭", "叙々苑", "焼肉きんぐ", "ワンカルビ", "あみやき亭", "焼肉ライク", "しゃぶ葉", "七輪房",
+  "一蘭", "一風堂", "天下一品", "日高屋", "幸楽苑", "餃子の王将", "大阪王将", "スガキヤ", "来来亭", "魁力屋", "丸源ラーメン",
+  "山岡家", "8番らーめん", "8番ラーメン", "リンガーハット",
+  "ガスト", "サイゼリヤ", "ジョナサン", "デニーズ", "ロイヤルホスト", "バーミヤン", "ココス", "びっくりドンキー", "大戸屋",
+  "やよい軒", "ジョリーパスタ", "夢庵", "かごの屋", "華屋与兵衛",
+  "スシロー", "くら寿司", "はま寿司", "かっぱ寿司", "元気寿司", "吉野家", "すき家", "松屋", "なか卯", "丸亀製麺", "はなまるうどん",
+  "CoCo壱番屋", "ココイチ", "てんや",
+  "マクドナルド", "モスバーガー", "ケンタッキー", "バーガーキング", "フレッシュネス", "ロッテリア", "スターバックス", "ドトール",
+  "タリーズ", "コメダ", "星乃珈琲", "サンマルク", "エクセルシオール", "上島珈琲", "ミスタードーナツ",
+  "カラオケ館", "ビッグエコー", "まねきねこ", "ジャンカラ",
+];
+
+/* ========== 営業時間の読み取り ========== */
+
+function normalize(s) {
+  return (s || "")
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/：/g, ":")
+    .replace(/[～〜∼]/g, "~")
+    .replace(/[－−‐–]/g, "-")
+    .replace(/，/g, ",")
+    .replace(/　/g, " ");
+}
+
+const DAY_TOKEN = "(?:祝前日|祝後日|祝日|祝|平日|毎日|[月火水木金土日](?:曜日?)?)";
+const HEADER_RE = new RegExp("(" + DAY_TOKEN + "(?:\\s*[、,・~]?\\s*" + DAY_TOKEN + ")*)\\s*:(?!\\d)", "g");
+const TIME_RE = /(翌)?\s*(\d{1,2}):(\d{2})\s*[~\-]\s*(翌)?\s*(\d{1,2}):(\d{2})/g;
+
+function daysFrom(header) {
+  const re = new RegExp(DAY_TOKEN, "g");
+  const result = new Set();
+  let prev = null, prevEnd = 0, m;
+  while ((m = re.exec(header))) {
+    const tok = m[0];
+    const between = header.slice(prevEnd, m.index);
+    prevEnd = m.index + tok.length;
+    if (tok === "平日") { [0, 1, 2, 3, 4].forEach((d) => result.add(d)); prev = null; continue; }
+    if (tok === "毎日") { for (let d = 0; d < 7; d++) result.add(d); prev = null; continue; }
+    const d = "月火水木金土日".indexOf(tok[0]); // 祝日系は -1 になって無視
+    if (d < 0) { prev = null; continue; }
+    if (between.includes("~") && prev !== null) {
+      for (let x = prev; x !== d; x = (x + 1) % 7) result.add(x);
+    }
+    result.add(d);
+    prev = d;
+  }
+  return result;
+}
+
+function closedDays(close) {
+  const res = new Set();
+  if (!close || /無休|第|不定/.test(close)) return res;
+  "月火水木金土日".split("").forEach((c, i) => { if (close.includes(c + "曜")) res.add(i); });
+  if (close.includes("土日")) { res.add(5); res.add(6); }
+  return res;
+}
+
+/** 曜日ごとの営業時間（0=月…6=日、分単位。翌日にまたがると1440以上） */
+function parseHours(open, close) {
+  const sch = { byDay: {}, explicit: new Set(), closed: new Set(), is24: false };
+  let t = normalize(open);
+  if (t.includes("24時間")) sch.is24 = true;
+  t = t.replace(/[（(][^）)]*[）)]/g, " "); // L.O. などを消す
+  const headers = [...t.matchAll(HEADER_RE)].map((m) => ({ pos: m.index, days: daysFrom(m[1]) }));
+  for (const m of t.matchAll(TIME_RE)) {
+    let start = +m[2] * 60 + +m[3];
+    if (m[1]) start += 1440;
+    let end = +m[5] * 60 + +m[6];
+    if (m[4]) end += 1440;
+    if (end <= start) end += 1440;
+    let header = null;
+    for (const h of headers) if (h.pos < m.index) header = h;
+    const days = header ? header.days : new Set([0, 1, 2, 3, 4, 5, 6]);
+    if (header) days.forEach((d) => sch.explicit.add(d));
+    days.forEach((d) => (sch.byDay[d] = sch.byDay[d] || []).push([start, end]));
+  }
+  sch.closed = closedDays(normalize(close));
+  return sch;
+}
+
+const fmtTime = (min) => (min >= 1440 ? "翌" : "") + Math.floor((min % 1440) / 60) + ":" + String(min % 60).padStart(2, "0");
+
+/** { state: "open" | "closed" | "unknown", until } */
+function openStatus(sch, date) {
+  if (sch.is24) return { state: "open", until: null };
+  if (!Object.values(sch.byDay).some((a) => a.length)) return { state: "unknown" };
+  const today = (date.getDay() + 6) % 7;
+  const yesterday = (today + 6) % 7;
+  const min = date.getHours() * 60 + date.getMinutes();
+  for (const [s, e] of sch.byDay[yesterday] || []) {
+    if (e > 1440 && s <= min + 1440 && min + 1440 < e) return { state: "open", until: fmtTime(e - 1440) };
+  }
+  const closedToday = sch.closed.has(today) && !sch.explicit.has(today);
+  if (!closedToday) {
+    for (const [s, e] of sch.byDay[today] || []) {
+      if (s <= min && min < e) return { state: "open", until: fmtTime(e) };
+    }
+  }
+  return { state: "closed" };
+}
+
+const STATUS_VIEW = {
+  open: (s) => ({ text: s.until ? `営業中（〜${s.until}）` : "営業中", color: "#28a745" }),
+  closed: () => ({ text: "営業時間外", color: "#8e8e93" }),
+  unknown: () => ({ text: "営業時間不明", color: "#e08a00" }),
+};
+const statusView = (s) => STATUS_VIEW[s.state](s);
+
+/* ========== 個人店 / チェーン店 ========== */
+
+const cleanName = (n) => n.replace(/　/g, " ").split(" ").filter(Boolean).join(" ");
+function baseName(name) {
+  const parts = cleanName(name).split(" ");
+  return parts.length >= 2 && parts[parts.length - 1].endsWith("店") ? parts.slice(0, -1).join(" ") : cleanName(name);
+}
+function branchName(name) {
+  const parts = cleanName(name).split(" ");
+  const last = parts[parts.length - 1];
+  return parts.length >= 2 && last.endsWith("店") && last.length >= 2 && !last.endsWith("本店") ? last : null;
+}
+
+function classifyAll(shops, overrides) {
+  const counts = {};
+  shops.forEach((s) => { const b = baseName(s.name); counts[b] = (counts[b] || 0) + 1; });
+  const out = {};
+  for (const s of shops) {
+    const name = cleanName(s.name);
+    const chain = CHAINS.find((c) => name.includes(c));
+    const branch = branchName(name);
+    if (overrides[s.id]) out[s.id] = { type: overrides[s.id], reason: "手動で設定" };
+    else if (chain) out[s.id] = { type: "chain", reason: `チェーン「${chain}」` };
+    else if (counts[baseName(s.name)] >= 2) out[s.id] = { type: "chain", reason: "近くに同じ名前の店が複数あります" };
+    else if (branch) out[s.id] = { type: "chain", reason: `支店名「${branch}」があります（推定）` };
+    else out[s.id] = { type: "independent", reason: "チェーンの特徴がないため個人店と推定" };
+  }
+  return out;
+}
+
+/* ========== 提供しているもの ========== */
+
+function foodTags(shop, genre) {
+  const text = [shop.name, shop.catch, shop.genre?.catch, shop.sub_genre?.name, GENRES[genre].label].join(" ");
+  const tags = new Set(TAGS.filter((t) => t.kw.some((k) => text.includes(k))).map((t) => t.id));
+  if (genre === "G013") tags.add("ramen");
+  if (genre === "G008") tags.add("yakiniku");
+  if (genre === "G016") tags.add("konamon");
+  if (["G001", "G002", "G012"].includes(genre)) tags.add("alcohol");
+  return tags;
+}
+
+/* ========== 保存データ ========== */
+
+const store = {
+  get key() { return localStorage.getItem("hp_key") || ""; },
+  set key(v) { localStorage.setItem("hp_key", v.trim()); },
+  get range() { return +(localStorage.getItem("hp_range") || 3); },
+  set range(v) { localStorage.setItem("hp_range", String(v)); },
+  get includeUnknown() { return localStorage.getItem("hp_unknown") === "1"; },
+  set includeUnknown(v) { localStorage.setItem("hp_unknown", v ? "1" : "0"); },
+  get overrides() { try { return JSON.parse(localStorage.getItem("hp_overrides") || "{}"); } catch { return {}; } },
+  set overrides(v) { localStorage.setItem("hp_overrides", JSON.stringify(v)); },
+};
+
+/* ========== ホットペッパーAPI（JSONP） ========== */
+
+function jsonp(url) {
+  return new Promise((resolve, reject) => {
+    const cb = "hp_cb_" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+    const script = document.createElement("script");
+    const timer = setTimeout(() => { cleanup(); reject(new Error("通信がタイムアウトしました")); }, 15000);
+    function cleanup() { clearTimeout(timer); delete window[cb]; script.remove(); }
+    window[cb] = (data) => { cleanup(); resolve(data); };
+    script.onerror = () => { cleanup(); reject(new Error("ホットペッパーに接続できませんでした")); };
+    script.src = url + "&callback=" + cb;
+    document.head.appendChild(script);
+  });
+}
+
+async function searchShops(lat, lng, range, maxCount = 300) {
+  const shops = [];
+  for (let start = 1; ; start += 100) {
+    const params = new URLSearchParams({ key: store.key, lat, lng, range, start, count: 100, format: "jsonp" });
+    const data = await jsonp("https://webservice.recruit.co.jp/hotpepper/gourmet/v1/?" + params.toString());
+    const r = data && data.results;
+    if (!r) throw new Error("ホットペッパーから想定外の応答が返りました");
+    if (r.error && r.error.length) throw new Error("ホットペッパーAPIのエラー: " + r.error[0].message);
+    const page = r.shop || [];
+    shops.push(...page);
+    const available = +r.results_available || 0;
+    if (!page.length || shops.length >= available || shops.length >= maxCount) break;
+  }
+  return shops;
+}
+
+/* ========== 状態 ========== */
+
+const state = {
+  restaurants: [],
+  storeFilter: "all",
+  genres: new Set(),
+  tags: new Set(),
+  openOnly: true,
+  evaluatedAt: new Date(),
+  fetchedAt: null,
+  fetchedCenter: null,
+  loading: false,
+  selectedId: null,
+  me: null,
+};
+
+function buildRestaurants(shops) {
+  const now = new Date();
+  const classes = classifyAll(shops, store.overrides);
+  return shops
+    .filter((s) => isFinite(+s.lat) && isFinite(+s.lng))
+    .map((s) => {
+      const genre = genreOf(s.genre?.code);
+      const schedule = parseHours(s.open, s.close);
+      return {
+        id: s.id, name: s.name, lat: +s.lat, lng: +s.lng, genre,
+        catchCopy: s.catch || "", budget: s.budget?.name || "",
+        openText: s.open || "", closeText: s.close || "",
+        address: s.address || "", access: s.access || "",
+        url: s.urls?.pc || "", photo: s.photo?.mobile?.l || "",
+        storeType: classes[s.id].type, storeReason: classes[s.id].reason,
+        tags: foodTags(s, genre), schedule, status: openStatus(schedule, now),
+      };
+    });
+}
+
+function baseFiltered() {
+  const unknownOk = store.includeUnknown;
+  return state.restaurants.filter((r) => {
+    if (state.openOnly && r.status.state === "closed") return false;
+    if (state.openOnly && r.status.state === "unknown" && !unknownOk) return false;
+    if (state.storeFilter !== "all" && r.storeType !== state.storeFilter) return false;
+    return true;
+  });
+}
+function filtered() {
+  return baseFiltered().filter((r) =>
+    (!state.genres.size || state.genres.has(r.genre)) &&
+    (!state.tags.size || [...state.tags].some((t) => r.tags.has(t))));
+}
+
+/* ========== 地図 ========== */
+
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([36.6953, 137.2113], 15);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "© OpenStreetMap contributors",
+}).addTo(map);
+const markerLayer = L.layerGroup().addTo(map);
+let meMarker = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function pinHTML(r, selected) {
+  const g = GENRES[r.genre];
+  const cls = ["pin", r.storeType === "chain" ? "chain" : "", r.status.state === "open" ? "" : "off", selected ? "sel" : ""].join(" ");
+  return `<div class="${cls}" style="--c:${g.color}">${g.emoji}</div>`;
+}
+
+function distance(a, b) {
+  return map.distance([a.lat, a.lng], [b.lat, b.lng]);
+}
+
+/* ========== 描画 ========== */
+
+function render() {
+  const list = filtered();
+  const openCount = state.restaurants.filter((r) => r.status.state === "open").length;
+  const time = state.evaluatedAt.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+
+  $("titleTime").textContent = state.fetchedAt ? `${time} に営業中` : "いまメシ";
+  $("titleCount").textContent = state.loading ? "お店を探しています…" :
+    state.fetchedAt ? `表示 ${list.length}件 ／ 営業中 ${openCount}件 ／ 周辺 ${state.restaurants.length}件` : $("titleCount").textContent;
+  $("openOnly").classList.toggle("on", state.openOnly);
+  $("refresh").textContent = state.loading ? "…" : "↻";
+  document.querySelectorAll("#storeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === state.storeFilter));
+
+  // 業種チップ
+  const base = baseFiltered();
+  const gCount = {};
+  base.forEach((r) => (gCount[r.genre] = (gCount[r.genre] || 0) + 1));
+  $("genreChips").innerHTML = Object.entries(gCount).sort((a, b) => b[1] - a[1]).map(([code, n]) => {
+    const g = GENRES[code];
+    return `<button class="chip ${state.genres.has(code) ? "on" : ""}" style="--c:${g.color}" data-genre="${code}">${g.emoji} ${g.label} ${n}</button>`;
+  }).join("");
+
+  // 提供しているものチップ
+  const tCount = {};
+  base.filter((r) => !state.genres.size || state.genres.has(r.genre))
+    .forEach((r) => r.tags.forEach((t) => (tCount[t] = (tCount[t] || 0) + 1)));
+  const tagEntries = Object.entries(tCount).sort((a, b) => b[1] - a[1]);
+  $("tagChips").style.display = tagEntries.length ? "flex" : "none";
+  $("tagChips").innerHTML = tagEntries.map(([id, n]) => {
+    const t = TAG_BY_ID[id];
+    return `<button class="chip ${state.tags.has(id) ? "on" : ""}" data-tag="${id}">${t.emoji} ${t.label} ${n}</button>`;
+  }).join("");
+
+  // ピン
+  markerLayer.clearLayers();
+  for (const r of list) {
+    const sel = r.id === state.selectedId;
+    const marker = L.marker([r.lat, r.lng], {
+      icon: L.divIcon({ className: "pin-wrap", html: pinHTML(r, sel), iconSize: [34, 43], iconAnchor: [17, 43] }),
+      zIndexOffset: sel ? 1000 : r.status.state === "open" ? 100 : 0,
+      title: r.name,
+    });
+    marker.on("click", () => showDetail(r.id));
+    markerLayer.addLayer(marker);
+  }
+
+  layoutFloating();
+  updateSearchHere();
+}
+
+function layoutFloating() {
+  const bottomOfTop = $("top").getBoundingClientRect().bottom + 8;
+  $("searchHere").style.top = bottomOfTop + "px";
+  $("message").style.top = bottomOfTop + "px";
+}
+
+function showMessage(text) {
+  $("message").textContent = text || "";
+  $("message").style.display = text ? "block" : "none";
+  if (text) $("searchHere").style.display = "none";
+}
+
+function updateSearchHere() {
+  const c = map.getCenter();
+  const show = !state.loading && state.fetchedCenter && $("message").style.display !== "block" &&
+    distance({ lat: c.lat, lng: c.lng }, state.fetchedCenter) > 400;
+  $("searchHere").style.display = show ? "block" : "none";
+}
+
+/* ========== シート ========== */
+
+function openSheet(id) {
+  ["detailSheet", "listSheet", "settingsSheet"].forEach((s) => $(s).classList.toggle("open", s === id));
+}
+function closeSheets() {
+  ["detailSheet", "listSheet", "settingsSheet"].forEach((s) => $(s).classList.remove("open"));
+  if (state.selectedId) { state.selectedId = null; render(); }
+}
+
+function showDetail(id) {
+  const r = state.restaurants.find((x) => x.id === id);
+  if (!r) return;
+  state.selectedId = id;
+  render();
+  const g = GENRES[r.genre];
+  const st = statusView(r.status);
+  const tags = TAGS.filter((t) => r.tags.has(t.id)).map((t) => t.emoji + t.label).join("　");
+  const row = (k, v) => (v ? `<div class="row"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>` : "");
+  $("detailSheet").innerHTML = `
+    <div class="grab"></div>
+    <div class="sheet-head"><span></span><button class="close" data-close>閉じる</button></div>
+    ${r.photo ? `<img class="photo" src="${esc(r.photo)}" alt="" loading="lazy">` : ""}
+    <div class="name">${esc(r.name)}</div>
+    <div class="badges">
+      <span class="badge" style="--c:${st.color}">${st.text}</span>
+      <span class="badge" style="--c:${g.color}">${g.emoji} ${g.label}</span>
+      <span class="badge" style="--c:${r.storeType === "chain" ? "#5856d6" : "#30b0c7"}">${r.storeType === "chain" ? "チェーン店" : "個人店"}</span>
+    </div>
+    ${tags ? `<div class="tags">${tags}</div>` : ""}
+    ${r.catchCopy ? `<div class="catch">${esc(r.catchCopy)}</div>` : ""}
+    ${row("営業時間", r.openText || "情報なし")}
+    ${row("定休日", r.closeText)}
+    ${row("予算", r.budget)}
+    ${row("住所", r.address)}
+    ${row("アクセス", r.access)}
+    <div class="row"><div class="k">個人店 / チェーン店</div>
+      <div class="seg" id="typeSeg">
+        <button data-type="independent" class="${r.storeType === "independent" ? "on" : ""}">個人店</button>
+        <button data-type="chain" class="${r.storeType === "chain" ? "on" : ""}">チェーン店</button>
+      </div>
+      <div class="note" style="margin-top:4px">判定の理由: ${esc(r.storeReason)}。間違っていたら切り替えると次からも反映されます。</div>
+    </div>
+    <div class="actions">
+      <a class="main" href="https://maps.apple.com/?daddr=${r.lat},${r.lng}&dirflg=w" target="_blank" rel="noopener">🚶 経路</a>
+      ${r.url ? `<a class="sub" href="${esc(r.url)}" target="_blank" rel="noopener">お店のページ</a>` : ""}
+    </div>
+    <div class="note">Powered by ホットペッパーグルメ Webサービス</div>`;
+  $("typeSeg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setStoreType(r.id, b.dataset.type)));
+  openSheet("detailSheet");
+}
+
+function setStoreType(id, type) {
+  const o = store.overrides;
+  o[id] = type;
+  store.overrides = o;
+  const r = state.restaurants.find((x) => x.id === id);
+  if (r) { r.storeType = type; r.storeReason = "手動で設定"; }
+  showDetail(id);
+}
+
+function showList() {
+  const origin = state.me || state.fetchedCenter;
+  let list = filtered();
+  if (origin) list = list.map((r) => ({ r, d: distance(origin, r) })).sort((a, b) => a.d - b.d);
+  else list = list.map((r) => ({ r, d: null }));
+  const fmtD = (d) => (d == null ? "" : d < 1000 ? `・${Math.round(d)}m` : `・${(d / 1000).toFixed(1)}km`);
+  $("listSheet").innerHTML = `
+    <div class="grab"></div>
+    <div class="sheet-head"><h2>${list.length}件（近い順）</h2><button class="close" data-close>閉じる</button></div>
+    ${list.length ? list.map(({ r, d }) => {
+      const st = statusView(r.status);
+      return `<button class="item" data-id="${esc(r.id)}">${pinHTML(r, false)}
+        <span style="min-width:0;flex:1"><b>${esc(r.name)}</b>
+        <small>${GENRES[r.genre].label}・${r.storeType === "chain" ? "チェーン店" : "個人店"}${fmtD(d)}</small>
+        <span class="st" style="color:${st.color}">${st.text}</span></span></button>`;
+    }).join("") : `<div class="empty">条件に合う店がありません。<br>絞り込みを外すか、検索範囲を広げてください。</div>`}`;
+  $("listSheet").querySelectorAll(".item").forEach((el) => el.addEventListener("click", () => {
+    const r = state.restaurants.find((x) => x.id === el.dataset.id);
+    map.setView([r.lat, r.lng], Math.max(map.getZoom(), 17));
+    showDetail(r.id);
+  }));
+  openSheet("listSheet");
+}
+
+function openSettings() {
+  $("apiKey").value = store.key;
+  $("range").value = String(store.range);
+  $("includeUnknown").checked = store.includeUnknown;
+  openSheet("settingsSheet");
+}
+
+function saveSettings() {
+  const keyChanged = $("apiKey").value.trim() !== store.key;
+  const rangeChanged = +$("range").value !== store.range;
+  store.key = $("apiKey").value;
+  store.range = +$("range").value;
+  store.includeUnknown = $("includeUnknown").checked;
+  closeSheets();
+  if (keyChanged || rangeChanged || !state.fetchedAt) reload(state.fetchedCenter || state.me);
+  else render();
+}
+
+/* ========== 読み込み ========== */
+
+function locate(thenLoad) {
+  if (!navigator.geolocation) { showMessage("この端末では現在地を取得できません。"); return; }
+  navigator.geolocation.getCurrentPosition((pos) => {
+    state.me = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    if (meMarker) meMarker.setLatLng([state.me.lat, state.me.lng]);
+    else meMarker = L.marker([state.me.lat, state.me.lng], {
+      icon: L.divIcon({ className: "pin-wrap", html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }),
+      interactive: false, zIndexOffset: 2000,
+    }).addTo(map);
+    map.setView([state.me.lat, state.me.lng], Math.max(map.getZoom(), 16));
+    if (thenLoad) reload(state.me);
+  }, (err) => {
+    showMessage(err.code === 1
+      ? "位置情報が許可されていません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」→「Safari」で許可してください。"
+      : "現在地を取得できませんでした。電波の良い場所でもう一度試してください。");
+    $("titleCount").textContent = "現在地を取得できませんでした";
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 });
+}
+
+async function reload(center) {
+  if (!store.key) { openSettings(); return; }
+  if (!center) { locate(true); return; }
+  state.loading = true;
+  showMessage("");
+  render();
+  try {
+    const shops = await searchShops(center.lat, center.lng, store.range);
+    state.restaurants = buildRestaurants(shops);
+    state.evaluatedAt = new Date();
+    state.fetchedAt = new Date();
+    state.fetchedCenter = { lat: center.lat, lng: center.lng };
+    if (!shops.length) showMessage("この範囲にはホットペッパー掲載店が見つかりませんでした。設定で検索範囲を広げてみてください。");
+  } catch (e) {
+    showMessage(e.message);
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+/** 通信せずに、今の時刻で営業中を判定し直す */
+function reevaluate() {
+  const now = new Date();
+  state.evaluatedAt = now;
+  state.restaurants.forEach((r) => (r.status = openStatus(r.schedule, now)));
+  render();
+}
+
+/* ========== イベント ========== */
+
+$("openOnly").addEventListener("click", () => { state.openOnly = !state.openOnly; render(); });
+$("refresh").addEventListener("click", () => { if (!state.loading) locate(true); });
+$("openSettings").addEventListener("click", openSettings);
+$("closeSettings").addEventListener("click", saveSettings);
+$("openList").addEventListener("click", showList);
+$("locate").addEventListener("click", () => locate(false));
+$("searchHere").addEventListener("click", () => { const c = map.getCenter(); reload({ lat: c.lat, lng: c.lng }); });
+$("storeSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.storeFilter = b.dataset.v; render();
+});
+$("genreChips").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-genre]"); if (!b) return;
+  const g = b.dataset.genre;
+  state.genres.has(g) ? state.genres.delete(g) : state.genres.add(g);
+  render();
+});
+$("tagChips").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tag]"); if (!b) return;
+  const t = b.dataset.tag;
+  state.tags.has(t) ? state.tags.delete(t) : state.tags.add(t);
+  render();
+});
+document.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheets(); });
+map.on("click", () => { if (document.querySelector(".sheet.open")) closeSheets(); });
+map.on("moveend", updateSearchHere);
+window.addEventListener("resize", layoutFloating);
+
+// アプリに戻ってきたら、その時刻で判定し直す（30分以上たっていれば検索し直す）
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !state.fetchedAt) return;
+  if (Date.now() - state.fetchedAt.getTime() > 30 * 60 * 1000) locate(true);
+  else reevaluate();
+});
+
+/* ========== ホーム画面用アイコン ========== */
+(function makeIcon() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 180;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#f26b33";
+  ctx.fillRect(0, 0, 180, 180);
+  ctx.font = "110px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("🍜", 90, 98);
+  $("touchIcon").href = c.toDataURL("image/png");
+})();
+
+/* ========== 起動 ========== */
+render();
+if (!store.key) openSettings();
+else locate(true);
+</script>
+</body>
+</html>
