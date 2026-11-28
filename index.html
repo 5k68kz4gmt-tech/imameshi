@@ -181,6 +181,9 @@
 <script>
 "use strict";
 
+// 旧アドレス（GitHub Pages）で開かれたら、中継サーバーのあるVercel版へ移動
+if (location.hostname.endsWith("github.io")) location.replace("https://imameshi.vercel.app/");
+
 /* ========== マスタデータ ========== */
 
 const GENRES = {
@@ -507,7 +510,8 @@ function render() {
 
   $("titleTime").textContent = state.fetchedAt ? `${time} に営業中` : "いまメシ";
   $("titleCount").textContent = state.loading ? "お店を探しています…" :
-    state.fetchedAt ? `表示 ${list.length}件 ／ 営業中 ${openCount}件 ／ 周辺 ${state.restaurants.length}件` : $("titleCount").textContent;
+    state.fetchedAt ? `表示 ${list.length}件 ／ 営業中 ${openCount}件 ／ 周辺 ${state.restaurants.length}件` :
+    $("message").style.display === "block" ? "お店を読み込めませんでした" : $("titleCount").textContent;
   $("openOnly").classList.toggle("on", state.openOnly);
   $("refresh").textContent = state.loading ? "…" : "↻";
   document.querySelectorAll("#storeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === state.storeFilter));
