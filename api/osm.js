@@ -1,6 +1,7 @@
 // OpenStreetMap（Overpass API）から周辺の飲食店を取得する中継
-// 混雑で落ちることがあるので、複数のサーバーを順に試す
+// 公開サーバーはよく混むので、複数のサーバーに同時に問い合わせて一番早い結果を使う
 const MIRRORS = [
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
@@ -20,11 +21,13 @@ module.exports = async function handler(req, res) {
   }
 
   const q = `[out:json][timeout:25];nwr["amenity"~"^(restaurant|cafe|fast_food|bar|pub|food_court|ice_cream|izakaya)$"](around:${r},${lat},${lng});out center tags;`;
-
+  const controllers = [];
   const errs = [];
-  for (const mirror of MIRRORS) {
+
+  const ask = async (mirror) => {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 11000);
+    controllers.push(ctl);
+    const timer = setTimeout(() => ctl.abort(), 30000);
     try {
       const resp = await fetch(mirror, {
         method: "POST",
@@ -32,22 +35,33 @@ module.exports = async function handler(req, res) {
         headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "imameshi/1.0 (personal app)" },
         signal: ctl.signal,
       });
-      if (!resp.ok) { errs.push(mirror.split("/")[2] + ":" + resp.status); continue; }
+      if (!resp.ok) throw new Error(String(resp.status));
       const json = await resp.json();
-      const elements = (json.elements || []).map((e) => {
-        const tags = {};
-        for (const [k, v] of Object.entries(e.tags || {})) if (KEEP.test(k)) tags[k] = v;
-        return { id: e.type + e.id, lat: e.lat ?? e.center?.lat, lng: e.lon ?? e.center?.lon, tags };
-      });
-      res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=3600");
-      res.status(200).send(JSON.stringify({ elements }));
-      return;
+      if (!Array.isArray(json.elements)) throw new Error("bad json");
+      return json.elements;
     } catch (e) {
-      errs.push(mirror.split("/")[2] + ":" + (e.name || e.message)); // 次のサーバーを試す
+      errs.push(mirror.split("/")[2] + ":" + (e.name === "AbortError" ? "timeout" : e.message));
+      throw e;
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  try {
+    const raw = await Promise.any(MIRRORS.map(ask));
+    controllers.forEach((c) => c.abort()); // 残りの問い合わせは止める
+    const elements = raw.map((e) => {
+      const tags = {};
+      for (const [k, v] of Object.entries(e.tags || {})) if (KEEP.test(k)) tags[k] = v;
+      return { id: e.type + e.id, lat: e.lat ?? e.center?.lat, lng: e.lon ?? e.center?.lon, tags };
+    });
+    res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=3600");
+    res.status(200).send(JSON.stringify({ elements }));
+  } catch (e) {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).send(JSON.stringify({
+      error: "OpenStreetMapのサーバーが混み合っています。少し待ってから↻を押してください。",
+      detail: errs,
+    }));
   }
-  res.setHeader("Cache-Control", "no-store");
-  res.status(200).send(JSON.stringify({ error: "OpenStreetMapのサーバーが混み合っています。少し待ってから↻を押してください。", detail: errs }));
 };
