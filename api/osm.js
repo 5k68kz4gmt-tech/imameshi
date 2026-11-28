@@ -21,9 +21,10 @@ module.exports = async function handler(req, res) {
 
   const q = `[out:json][timeout:25];nwr["amenity"~"^(restaurant|cafe|fast_food|bar|pub|food_court|ice_cream|izakaya)$"](around:${r},${lat},${lng});out center tags;`;
 
+  const errs = [];
   for (const mirror of MIRRORS) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 12000);
+    const timer = setTimeout(() => ctl.abort(), 11000);
     try {
       const resp = await fetch(mirror, {
         method: "POST",
@@ -31,7 +32,7 @@ module.exports = async function handler(req, res) {
         headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "imameshi/1.0 (personal app)" },
         signal: ctl.signal,
       });
-      if (!resp.ok) continue;
+      if (!resp.ok) { errs.push(mirror.split("/")[2] + ":" + resp.status); continue; }
       const json = await resp.json();
       const elements = (json.elements || []).map((e) => {
         const tags = {};
@@ -42,11 +43,11 @@ module.exports = async function handler(req, res) {
       res.status(200).send(JSON.stringify({ elements }));
       return;
     } catch (e) {
-      // 次のサーバーを試す
+      errs.push(mirror.split("/")[2] + ":" + (e.name || e.message)); // 次のサーバーを試す
     } finally {
       clearTimeout(timer);
     }
   }
   res.setHeader("Cache-Control", "no-store");
-  res.status(200).send(JSON.stringify({ error: "OpenStreetMapのサーバーが混み合っています。少し待ってから↻を押してください。" }));
+  res.status(200).send(JSON.stringify({ error: "OpenStreetMapのサーバーが混み合っています。少し待ってから↻を押してください。", detail: errs }));
 };
