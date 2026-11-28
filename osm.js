@@ -155,9 +155,10 @@ async function searchAll(center) {
   if (!GENRES.G900) GENRES.G900 = { label: "ファストフード", emoji: "🍔", color: "#e0a800" };
   const now = new Date();
   const notes = [];
-  const [hp, osm] = await Promise.allSettled([
+  const [hp, osm, gg] = await Promise.allSettled([
     store.key ? searchShops(center.lat, center.lng, store.range) : Promise.resolve([]),
     searchOSM(center.lat, center.lng, store.range),
+    typeof searchGoogle === "function" ? searchGoogle(center, now) : Promise.resolve({ list: [], note: "" }),
   ]);
 
   let hpList = [];
@@ -168,8 +169,27 @@ async function searchAll(center) {
   if (osm.status === "fulfilled") osmList = buildOSM(osm.value, now, store.overrides);
   else notes.push("OpenStreetMapの店は読み込めませんでした（" + osm.reason.message + "）");
 
+  let gList = [];
+  if (gg.status === "fulfilled") { gList = gg.value.list; if (gg.value.note) notes.push(gg.value.note); }
+  else notes.push("Googleの店は読み込めませんでした（" + (gg.reason && gg.reason.message || "不明なエラー") + "）");
+
+  // ホットペッパー → Google → OpenStreetMap の順にまとめる。
+  // 同じ店が見つかったら、営業時間がわからない方に Google の営業時間を補う。
   const merged = hpList.slice();
-  for (const o of osmList) if (!hpList.some((h) => sameShop(h, o))) merged.push(o);
+  for (const g of gList) {
+    const same = merged.find((m) => sameShop(m, g));
+    if (!same) merged.push(g);
+    else if (same.status.state === "unknown" && g.status.state !== "unknown") {
+      Object.assign(same, { schedule: g.schedule, status: g.status, openText: same.openText || g.openText });
+    }
+  }
+  for (const o of osmList) {
+    const same = merged.find((m) => sameShop(m, o));
+    if (!same) merged.push(o);
+    else if (same.status.state === "unknown" && o.status.state !== "unknown") {
+      Object.assign(same, { schedule: o.schedule, status: o.status, openText: same.openText || o.openText });
+    }
+  }
 
   // 周辺に同じ名前の店が複数あればチェーンとみなす（両方のデータをまとめて数える）
   const counts = {};
