@@ -119,6 +119,7 @@
   .help a { color: var(--accent); }
 
   .leaflet-control-attribution { font-size: 9px; }
+  body.gmap #map { bottom: calc(env(safe-area-inset-bottom) + 58px); }
   .leaflet-bottom { bottom: calc(env(safe-area-inset-bottom) + 58px); }
 </style>
 </head>
@@ -162,6 +163,12 @@
   <p class="help">
     <a href="https://webservice.recruit.co.jp/register" target="_blank" rel="noopener">リクルートWEBサービス</a>にメールアドレスを登録すると、無料でキーが届きます。キーはこの端末の中だけに保存されます。キーがなくても、OpenStreetMapに載っている店（大手チェーンなど）は表示されます。
   </p>
+  <label class="field">Google APIキー（Googleマップと店データ）
+    <input type="text" id="gKey" placeholder="Googleのキーを貼り付け" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </label>
+  <p class="help">
+    入れると地図がGoogleマップになり、Googleの店データ（営業時間つき）も表示されます。料金がかからないよう、Googleの店検索は1日30回までにしています。キーはこの端末の中だけに保存されます。
+  </p>
   <label class="field">検索範囲（現在地から）
     <select id="range">
       <option value="1">300m</option>
@@ -180,6 +187,7 @@
 </div>
 
 <script src="osm.js"></script>
+<script src="gmap.js"></script>
 <script>
 "use strict";
 
@@ -387,6 +395,8 @@ function foodTags(shop, genre) {
 /* ========== 保存データ ========== */
 
 const store = {
+  get gkey() { return localStorage.getItem("g_key") || ""; },
+  set gkey(v) { localStorage.setItem("g_key", v.trim()); },
   get key() { return localStorage.getItem("hp_key") || ""; },
   set key(v) { localStorage.setItem("hp_key", v.trim()); },
   get range() { return +(localStorage.getItem("hp_range") || 3); },
@@ -483,12 +493,7 @@ function filtered() {
 
 /* ========== 地図 ========== */
 
-const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([36.6953, 137.2113], 15);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "© OpenStreetMap contributors",
-}).addTo(map);
-const markerLayer = L.layerGroup().addTo(map);
-let meMarker = null;
+let map = null; // gmap.js の createMap() で作る（Googleマップ または OpenStreetMap）
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -539,17 +544,11 @@ function render() {
   }).join("");
 
   // ピン
-  markerLayer.clearLayers();
-  for (const r of list) {
+  if (map) map.setMarkers(list.map((r) => {
     const sel = r.id === state.selectedId;
-    const marker = L.marker([r.lat, r.lng], {
-      icon: L.divIcon({ className: "pin-wrap", html: pinHTML(r, sel), iconSize: [34, 43], iconAnchor: [17, 43] }),
-      zIndexOffset: sel ? 1000 : r.status.state === "open" ? 100 : 0,
-      title: r.name,
-    });
-    marker.on("click", () => showDetail(r.id));
-    markerLayer.addLayer(marker);
-  }
+    return { lat: r.lat, lng: r.lng, html: pinHTML(r, sel), title: r.name,
+      z: sel ? 1000 : r.status.state === "open" ? 100 : 0, onClick: () => showDetail(r.id) };
+  }));
 
   layoutFloating();
   updateSearchHere();
@@ -568,6 +567,7 @@ function showMessage(text) {
 }
 
 function updateSearchHere() {
+  if (!map) return;
   const c = map.getCenter();
   const show = !state.loading && state.fetchedCenter && $("message").style.display !== "block" &&
     distance({ lat: c.lat, lng: c.lng }, state.fetchedCenter) > 400;
@@ -622,7 +622,7 @@ function showDetail(id) {
       <a class="main" href="https://maps.apple.com/?daddr=${r.lat},${r.lng}&dirflg=w" target="_blank" rel="noopener">🚶 経路</a>
       ${r.url ? `<a class="sub" href="${esc(r.url)}" target="_blank" rel="noopener">お店のページ</a>` : ""}
     </div>
-    <div class="note">${r.source === "OpenStreetMap" ? "© OpenStreetMap contributors" : "Powered by ホットペッパーグルメ Webサービス"}</div>`;
+    <div class="note">${r.source === "OpenStreetMap" ? "© OpenStreetMap contributors" : r.source === "Google" ? "店舗情報: Google" : "Powered by ホットペッパーグルメ Webサービス"}</div>`;
   $("typeSeg").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setStoreType(r.id, b.dataset.type)));
   openSheet("detailSheet");
 }
@@ -662,12 +662,21 @@ function showList() {
 
 function openSettings() {
   $("apiKey").value = store.key;
+  $("gKey").value = store.gkey;
   $("range").value = String(store.range);
   $("includeUnknown").checked = store.includeUnknown;
   openSheet("settingsSheet");
 }
 
 function saveSettings() {
+  if ($("gKey").value.trim() !== store.gkey) {
+    store.gkey = $("gKey").value;
+    store.key = $("apiKey").value;
+    store.range = +$("range").value;
+    store.includeUnknown = $("includeUnknown").checked;
+    location.reload(); // 地図の種類を切り替えるため読み込み直す
+    return;
+  }
   const keyChanged = $("apiKey").value.trim() !== store.key;
   const rangeChanged = +$("range").value !== store.range;
   store.key = $("apiKey").value;
@@ -684,11 +693,7 @@ function locate(thenLoad) {
   if (!navigator.geolocation) { showMessage("この端末では現在地を取得できません。"); return; }
   navigator.geolocation.getCurrentPosition((pos) => {
     state.me = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    if (meMarker) meMarker.setLatLng([state.me.lat, state.me.lng]);
-    else meMarker = L.marker([state.me.lat, state.me.lng], {
-      icon: L.divIcon({ className: "pin-wrap", html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }),
-      interactive: false, zIndexOffset: 2000,
-    }).addTo(map);
+    map.setMe(state.me.lat, state.me.lng);
     map.setView([state.me.lat, state.me.lng], Math.max(map.getZoom(), 16));
     if (thenLoad) reload(state.me);
   }, (err) => {
@@ -754,8 +759,10 @@ $("tagChips").addEventListener("click", (e) => {
   render();
 });
 document.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheets(); });
-map.on("click", () => { if (document.querySelector(".sheet.open")) closeSheets(); });
-map.on("moveend", updateSearchHere);
+function bindMapEvents() {
+  map.on("click", () => { if (document.querySelector(".sheet.open")) closeSheets(); });
+  map.on("moveend", updateSearchHere);
+}
 window.addEventListener("resize", layoutFloating);
 
 // アプリに戻ってきたら、その時刻で判定し直す（30分以上たっていれば検索し直す）
@@ -780,9 +787,14 @@ document.addEventListener("visibilitychange", () => {
 })();
 
 /* ========== 起動 ========== */
-render();
-if (!store.key) openSettings();
-locate(true);
+(async () => {
+  render();
+  map = await createMap();
+  bindMapEvents();
+  render();
+  if (!store.key && !store.gkey) openSettings();
+  locate(true);
+})();
 </script>
 </body>
 </html>
