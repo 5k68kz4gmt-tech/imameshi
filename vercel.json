@@ -1,0 +1,6 @@
+{
+  "functions": {
+    "api/osm.js": { "maxDuration": 40 },
+    "api/hp.js": { "maxDuration": 20 }
+  }
+}
